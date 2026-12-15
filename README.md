@@ -69,32 +69,72 @@ flowchart LR
 ## Mathematical Formulation of Core Modules
 
 ### 1. Haar Frequency–Spatial Decoupled Refinement (`HFDR`)
-Unlike 2D DCT/FFT representations where adjacent coefficients index frequencies rather than pixels, orthonormal **2D Haar DWT** implemented via grouped $2\times 2$ strided convolutions (`HaarDWT2d` / `HaarIDWT2d`) preserves **exact spatial locality**:
+Unlike 2D DCT/FFT representations where adjacent coefficients index frequencies rather than pixels, orthonormal **2D Haar DWT** implemented via grouped $`2\times 2`$ strided convolutions (`HaarDWT2d` / `HaarIDWT2d`) preserves **exact spatial locality**:
 
-$$[F_{LL}, F_{LH}, F_{HL}, F_{HH}] = \text{HaarDWT}_{2\times 2}(E_i)$$
+```math
+[F_{LL}, F_{LH}, F_{HL}, F_{HH}] = \mathrm{HaarDWT}_{2\times 2}(E_i)
+```
 
-- **Low-Frequency Structural Context ($F_{LL}$):** Refined using parallel dilated depthwise convolutions ($d=1, 2$) + pointwise fusion:
-  $$\tilde{F}_{LL} = F_{LL} + \text{Conv}_{1\times 1}\big(\text{DWConv}_{3\times 3, d=1}(F_{LL}) + \text{DWConv}_{3\times 3, d=2}(F_{LL})\big)$$
-- **High-Frequency Directional Edge/Texture ($F_{\text{HF}} = [F_{LH}, F_{HL}, F_{HH}]$):** Refined with orientation-matched kernels ($\text{DW}_{1\times 3}$ on $LH$, $\text{DW}_{3\times 1}$ on $HL$, $\text{DW}_{3\times 3}$ on $HH$) and gated by a sigmoid frequency attention map $A_{\text{hf}}$ to suppress specular glare while preserving vascular/pit borders:
-  $$\tilde{F}_{\text{HF}} = F_{\text{HF}} + A_{\text{hf}} \odot \text{Conv}_{1\times 1}(H_{\text{dir}})$$
-- **Reconstruction:** Exact inverse Haar transform + LayerScale residual ($\gamma_i$ initialized to $0.1$):
-  $$\hat{E}_i = E_i + \gamma_i \odot \text{HaarIDWT}_{2\times 2}(\tilde{F}_{LL}, \tilde{F}_{LH}, \tilde{F}_{HL}, \tilde{F}_{HH})$$
+- **Low-Frequency Structural Context ($`F_{LL}`$):** Refined using parallel dilated depthwise convolutions ($`d \in \{1, 2\}`$) + pointwise fusion:
+
+```math
+\tilde{F}_{LL} = F_{LL} + \mathrm{Conv}_{1\times 1}\Big(\mathrm{DWConv}_{3\times 3,\, d=1}(F_{LL}) + \mathrm{DWConv}_{3\times 3,\, d=2}(F_{LL})\Big)
+```
+
+- **High-Frequency Directional Edge/Texture ($`F_{\text{HF}} = [F_{LH}, F_{HL}, F_{HH}]`$):** Refined with orientation-matched kernels ($`\mathrm{DW}_{1\times 3}`$ on $`LH`$, $`\mathrm{DW}_{3\times 1}`$ on $`HL`$, $`\mathrm{DW}_{3\times 3}`$ on $`HH`$) and gated by a sigmoid frequency attention map $`A_{\text{hf}}`$ to suppress specular glare while preserving vascular/pit borders:
+
+```math
+H_{\text{dir}} = \mathrm{Concat}\big(\mathrm{DW}_{1\times 3}(F_{LH}),\; \mathrm{DW}_{3\times 1}(F_{HL}),\; \mathrm{DW}_{3\times 3}(F_{HH})\big)
+```
+
+```math
+\tilde{F}_{\text{HF}} = F_{\text{HF}} + A_{\text{hf}} \odot \mathrm{Conv}_{1\times 1}(H_{\text{dir}})
+```
+
+- **Reconstruction:** Exact inverse Haar transform + LayerScale residual ($`\gamma_i`$ initialized to `0.1`):
+
+```math
+\hat{E}_i = E_i + \gamma_i \odot \mathrm{HaarIDWT}_{2\times 2}\big(\tilde{F}_{LL}, \tilde{F}_{LH}, \tilde{F}_{HL}, \tilde{F}_{HH}\big)
+```
 
 ### 2. Axial-Separable Global Context Bottleneck (`ASGCB`)
-Applied at $E_4$ ($11\times 11$ tokens), capturing full-row and full-column colon lumen context alongside a $7\times 7$ depthwise receptive field in $\mathcal{O}(HW(H+W))$ complexity:
+Applied at $`E_4`$ ($`11\times 11`$ tokens), capturing full-row and full-column colon lumen context alongside a $`7\times 7`$ depthwise receptive field in $`\mathcal{O}(HW(H+W))`$ complexity:
 
-$$F_h = \text{Conv1D}_3\big(\text{AvgPool}_W(E_4)\big), \quad F_w = \text{Conv1D}_3\big(\text{AvgPool}_H(E_4)\big)$$
+```math
+F_h = \mathrm{Conv1D}_3\big(\mathrm{AvgPool}_W(E_4)\big), \qquad F_w = \mathrm{Conv1D}_3\big(\mathrm{AvgPool}_H(E_4)\big)
+```
 
-$$B_4 = E_4 + \text{Conv}_{1\times 1}\Big(\text{DWConv}_{7\times 7}(E_4) + E_4 \odot \sigma(F_h \otimes F_w)\Big)$$
+```math
+B_4 = E_4 + \mathrm{Conv}_{1\times 1}\Big(\mathrm{DWConv}_{7\times 7}(E_4) + E_4 \odot \sigma(F_h \otimes F_w)\Big)
+```
 
 ### 3. Mask-Disentangled Bidirectional Exchange (`MDBE`)
-- **Segmentation $\to$ Classification (`MaskDisentangledClassifier`):** From coarse foreground probability $M_{\text{fg}} = \sigma(Z_{\text{coarse}})$, differentiable $3\times 3$ morphological pooling extracts a soft **interior** mask ($M_{\text{int}} = -\text{MaxPool}(-M_{\text{fg}})$) and **boundary rim** mask ($M_{\text{bnd}} = \text{clamp}(\text{MaxPool}(M_{\text{fg}}) - M_{\text{int}}, 0, 1)$). Normalized pooling yields $[z_{\text{int}}, z_{\text{bnd}}, z_{\text{ctx}}]$, which an MLP maps to pathology logits $\hat{y}_{\text{cls}}$ and a diagnostic embedding $e_{\text{diag}}$.
-- **Classification $\to$ Segmentation (`PrototypeSpatialRefiner`):** A learnable prototype bank $P_{\text{proto}} \in \mathbb{R}^{2\times d}$ forms $e_{\text{proto}} = \sum_k p_k P_{\text{proto}}[k] + W_e e_{\text{diag}}$. Pixel-to-prototype cosine similarity $S_{\text{proto}}$ and channel FiLM $(\gamma_{\text{cls}}, \beta_{\text{cls}})$ refine $F_{\text{dec}}$, modulated by a **missing-label safety gate** $\eta = \sigma(w^T e_{\text{diag}}) \cdot m_{\text{cls}}$ during training so segmentation-only samples (`m_cls = 0`) never leak unverified gradients.
+- **Segmentation $\to$ Classification (`MaskDisentangledClassifier`):** From coarse foreground probability $`M_{\text{fg}} = \sigma(Z_{\text{coarse}})`$, differentiable $`3\times 3`$ morphological pooling extracts a soft **interior** mask and **boundary rim** mask:
+
+```math
+M_{\text{int}} = -\mathrm{MaxPool}_{3\times 3}(-M_{\text{fg}}), \qquad M_{\text{bnd}} = \mathrm{clamp}\big(\mathrm{MaxPool}_{3\times 3}(M_{\text{fg}}) - M_{\text{int}},\, 0,\, 1\big)
+```
+
+Normalized spatial pooling yields $`[z_{\text{int}}, z_{\text{bnd}}, z_{\text{ctx}}]`$, which an MLP maps to pathology logits $`\hat{y}_{\text{cls}}`$ and a diagnostic embedding $`e_{\text{diag}}`$.
+
+- **Classification $\to$ Segmentation (`PrototypeSpatialRefiner`):** A learnable prototype bank $`P_{\text{proto}} \in \mathbb{R}^{2\times d}`$ forms the sample prototype representation, and pixel-to-prototype cosine similarity $`S_{\text{proto}}`$ plus channel FiLM $`(\gamma_{\text{cls}}, \beta_{\text{cls}})`$ refine $`F_{\text{dec}}`$, modulated by a **missing-label safety gate** so segmentation-only samples (`m_cls = 0`) never leak unverified gradients:
+
+```math
+e_{\text{proto}} = \sum_{k=1}^{2} p_k P_{\text{proto}}[k] + W_e e_{\text{diag}}, \qquad \eta = \sigma(w^T e_{\text{diag}}) \cdot m_{\text{cls}}
+```
+
+```math
+F_{\text{dec}}^{\text{ref}} = F_{\text{dec}} + \eta \cdot \Big(\gamma_{\text{cls}} \odot F_{\text{dec}} + \beta_{\text{cls}} + \mathrm{DSConv}_{3\times 3}\big([F_{\text{dec}},\, S_{\text{proto}}]\big)\Big)
+```
 
 ### 4. Multi-Task Objective (`losses.py`)
-- **Segmentation + Edge Loss:** Multi-scale weighted BCE + weighted IoU across $(Z_{\text{seg}}, Z_{\text{coarse}}, Z_2, Z_3)$ plus BCE + soft Dice on $Z_{\text{edge}}$ against morphological ground-truth contours.
-- **Classification Loss:** Masked Focal Cross-Entropy ($\gamma=2.0$) computed strictly over samples with `m_cls == 1`.
-- **Homoscedastic Uncertainty Balancing:** Learnable log-variances $(s_{\text{seg}}, s_{\text{cls}}) \in [-4, 4]$ balance task scales automatically (or fixed weights via `--fixed-loss`).
+- **Segmentation + Edge Loss:** Multi-scale weighted BCE + weighted IoU across $`(Z_{\text{seg}}, Z_{\text{coarse}}, Z_2, Z_3)`$ plus BCE + soft Dice on $`Z_{\text{edge}}`$ against morphological ground-truth contours.
+- **Classification Loss:** Masked Focal Cross-Entropy ($`\gamma = 2.0`$) computed strictly over samples with `m_cls == 1`.
+- **Homoscedastic Uncertainty Balancing:** Learnable log-variances $`(s_{\text{seg}}, s_{\text{cls}}) \in [-4, 4]`$ balance task scales automatically (or fixed weights via `--fixed-loss`):
+
+```math
+\mathcal{L}_{\text{total}} = \frac{1}{2}e^{-s_{\text{seg}}}\mathcal{L}_{\text{seg}} + \frac{1}{2}s_{\text{seg}} + \mathbb{1}_{\text{cls}}\Big(\frac{1}{2}e^{-s_{\text{cls}}}\mathcal{L}_{\text{cls}} + \frac{1}{2}s_{\text{cls}}\Big)
+```
 
 ---
 
