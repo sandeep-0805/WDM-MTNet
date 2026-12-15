@@ -1,0 +1,26 @@
+# Byte-compiled / caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Datasets & training outputs
+data/
+outputs/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+*.zip
+*.tar.gz
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+.ipynb_checkpoints/
